@@ -21,6 +21,10 @@ function render(state) {
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
+  if (!Number.isSafeInteger(amount.valueAsNumber)) {
+    status.textContent = "Enter a positive whole number of beatmapsets.";
+    return;
+  }
   start.disabled = true;
   try {
     await browser.runtime.sendMessage({action: "start", amount: amount.valueAsNumber, skip: skip.checked});

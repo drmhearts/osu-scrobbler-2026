@@ -8,12 +8,14 @@ const vm = require("node:vm");
 const source = readFileSync(join(__dirname, "../addon/background.js"), "utf8");
 const normal = (id, title = "Song") => ({id, title, status: "ranked", beatmaps: [{mode: "osu"}]});
 
-function sandbox({pages = [], library = [], saved = {}, downloads = [], statusCode, signedIn = true} = {}) {
+function sandbox({pages = [], library = [], saved = {}, downloads = [], failures = [], signedIn = true, startTime} = {}) {
   const calls = [];
-  let progress, events, handle;
-  const now = Date.now();
+  let progress, events, handle, alarm, onAlarm, onStartup;
+  let now = startTime ?? Date.now();
   const context = vm.createContext({
-    AbortSignal, URLSearchParams, Date, setTimeout: fn => setImmediate(fn),
+    AbortSignal, URLSearchParams,
+    Date: class extends Date { static now() { return now; } },
+    setTimeout: (fn, delay) => { now += delay; return setImmediate(fn); },
     DOMParser: class {
       parseFromString() {
         return {querySelector: () => ({textContent: signedIn ? '{"id":42}' : "{}"})};
@@ -31,13 +33,20 @@ function sandbox({pages = [], library = [], saved = {}, downloads = [], statusCo
       storage: {
         local: {
           get: async () => structuredClone(saved),
-          set: async values => Object.assign(saved, structuredClone(values))
+          set: async values => Object.assign(saved, structuredClone(values)),
+          remove: async key => { delete saved[key]; }
         }
       },
       webRequest: {onHeadersReceived: {addListener: fn => events = fn}},
+      alarms: {
+        onAlarm: {addListener: fn => onAlarm = fn},
+        create: (name, {when}) => { alarm = {name, when}; },
+        clear: async () => { alarm = null; }
+      },
       runtime: {
         id: "ranked-maps@osu-life-hacks",
         onMessage: {addListener: fn => handle = fn},
+        onStartup: {addListener: fn => onStartup = fn},
         sendMessage: async message => { progress = message.state; },
         sendNativeMessage: async (_, data) => {
           calls.push([data.action, data.action === "library" ? Array.from(data.ids) : data.id]);
@@ -49,8 +58,11 @@ function sandbox({pages = [], library = [], saved = {}, downloads = [], statusCo
           : downloads.filter(item => item.url === q.url),
         download: async options => {
           calls.push(["download", options.url]);
-          if (statusCode) {
-            events({url: options.url, statusCode, responseHeaders: [{name: "Retry-After", value: "1800"}]});
+          const failure = failures.shift();
+          if (failure) {
+            const {statusCode, retry} = failure;
+            const responseHeaders = retry ? [{name: "Retry-After", value: retry}] : [];
+            events({url: options.url, statusCode, responseHeaders});
             throw Error("download rejected");
           }
           return 1;
@@ -60,15 +72,28 @@ function sandbox({pages = [], library = [], saved = {}, downloads = [], statusCo
     }
   });
   vm.runInContext(source, context);
-  return {context, saved, calls, now, start(amount = 1, skip = true) {
-    return handle({action: "start", amount, skip});
-  }, async finish() {
-    for (let i = 0; i < 100 && progress?.running; i++) {
-      await new Promise(resolve => setImmediate(resolve));
+  return {
+    context, saved, calls,
+    get alarm() { return alarm; },
+    get now() { return now; },
+    start: (amount = 1, skip = true) => handle({action: "start", amount, skip}),
+    stop: () => handle({action: "stop"}),
+    status: () => handle({action: "status"}),
+    startup: () => onStartup(),
+    async fireAlarm(time = alarm.when) {
+      now = time;
+      const fired = alarm;
+      alarm = null;
+      await onAlarm(fired);
+    },
+    async finish(paused = false) {
+      for (let i = 0; i < 1000 && (!progress || (paused ? !alarm : progress.running)); i++) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      assert.equal(progress?.running, paused);
+      return progress;
     }
-    assert.equal(progress?.running, false);
-    return progress;
-  }};
+  };
 }
 
 test("ranked standard only and title toggle also checks Unicode titles", () => {
@@ -111,15 +136,62 @@ test("reuses a staged Firefox download across browser restarts", async () => {
   assert.equal(app.calls.some(([action]) => action === "download"), false);
 });
 
-test("rate limit honors Retry-After and prevents more site requests", async () => {
-  const app = sandbox({pages: [{beatmapsets: [normal(7), normal(6)]}], statusCode: 429});
+test("a batch can download more than six sets and continue beyond three pages", async () => {
+  const now = Date.now();
+  const app = sandbox({
+    pages: Array.from({length: 4}, (_, i) => ({
+      beatmapsets: [normal(10 - i * 2), normal(9 - i * 2)],
+      cursor_string: i < 3 ? "p" + (i + 2) : null
+    })),
+    saved: {requests: Array(6).fill(now - 1000)}, startTime: now
+  });
+  await app.start(8);
+  assert.equal((await app.finish()).done, 8);
+  assert.deepEqual(app.calls.filter(([action]) => action === "import").map(([, id]) => id),
+    [10, 9, 8, 7, 6, 5, 4, 3]);
+});
+
+test("a rate-limited batch preserves progress and resumes the same set after Firefox restarts", async () => {
+  const app = sandbox({
+    pages: [{beatmapsets: [normal(7), normal(6), normal(5)]}],
+    failures: [null, {statusCode: 429, retry: "1800"}]
+  });
   await app.start(2);
-  assert.match((await app.finish()).text, /osu! limited downloads/);
-  assert.equal(app.saved.completed, undefined);
-  assert.ok(app.saved.cooldown >= app.now + 1800_000);
+  assert.match((await app.finish(true)).text, /osu! rate limit. Paused until/);
+  assert.equal(app.saved.job.done, 1);
+  assert.equal(app.saved.completed[7], true);
+  assert.equal(app.saved.cooldown, app.now + 1800_000);
+  assert.equal(app.alarm.when, app.saved.cooldown);
   const count = app.calls.length;
+  await app.start(99);
+  assert.equal((await app.status()).total, 2);
+  assert.equal(app.calls.length, count);
+
+  const reopened = sandbox({saved: app.saved, startTime: app.saved.cooldown - 500});
+  await reopened.startup();
+  assert.equal(reopened.alarm.when, app.alarm.when);
+  await reopened.fireAlarm(app.alarm.when - 1);
+  assert.equal(reopened.calls.length, 0);
+  await reopened.fireAlarm();
+  assert.equal((await reopened.finish()).done, 2);
+  assert.deepEqual(reopened.calls.filter(([action]) => action === "import"), [["import", 6]]);
+  assert.equal(app.saved.job, undefined);
+});
+
+test("stop cancels the pending batch and preserves the server cooldown", async () => {
+  const app = sandbox({
+    pages: [{beatmapsets: [normal(7)]}], failures: [{statusCode: 429}]
+  });
   await app.start();
-  await app.finish();
+  await app.finish(true);
+  assert.equal(app.saved.cooldown, app.now + 3600_000);
+  await app.stop();
+  assert.equal(app.alarm, null);
+  assert.equal(app.saved.job, undefined);
+  assert.equal(app.saved.cooldown, app.now + 3600_000);
+  const count = app.calls.length;
+  await app.start(30);
+  assert.equal((await app.finish(true)).total, 30);
   assert.equal(app.calls.length, count);
 });
 

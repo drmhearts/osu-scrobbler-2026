@@ -12,7 +12,7 @@ and Themes, choose Install Add-on From File from the gear menu, and select
 %LOCALAPPDATA%\osu-ranked-maps\ranked-maps.xpi.
 
 Sign in at osu.ppy.sh in your regular Firefox profile. Open Ranked Maps,
-choose 1–6 beatmapsets and whether to skip titles marked TV Size or Cut Ver.,
+enter how many beatmapsets to get and whether to skip TV Size and Cut Ver.,
 then click Download maps. It takes the newest ranked osu!standard sets that
 match. Full archives can include other modes and difficulties. Stop ends the
 batch, and closing the popup lets it continue.
@@ -29,9 +29,12 @@ hashed file store and can conservatively skip maps that lazer removed if
 their old files remain. If import fails, the archive stays in Downloads.
 If you need it later, open it with lazer or drag it into the game.
 
-Requests are sequential, at least 12 seconds apart, and limited to six
-archive requests per hour per Firefox profile. A site rate limit stops the
-batch and sets a cooldown, honoring Retry-After when Firefox exposes it.
+Downloads run one at a time, at least 12 seconds apart. The add-on keeps
+going until it fills your batch or runs out of matching sets. An osu! rate
+limit pauses the batch until Retry-After, or for one hour if osu! sends no
+retry time. The add-on remembers its place and resumes automatically when
+the cooldown ends with Firefox open, or when Firefox next opens. Stop cancels
+the batch while keeping any active cooldown.
 The add-on does not bypass login, verification, or download restrictions.
 It does not read or export cookies, collect analytics, or send local files
 over the network. Its only website is osu.ppy.sh and the archive redirects

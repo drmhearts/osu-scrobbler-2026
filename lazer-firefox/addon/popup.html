@@ -8,7 +8,7 @@ body { width: 265px; padding: 14px; margin: 0; }
 h1 { margin: 0; font-size: 18px; }
 p { margin: 6px 0 13px; }
 label { display: block; margin: 10px 0; }
-input[type=number] { width: 55px; margin-left: 8px; }
+input[type=number] { width: 8ch; margin-left: 8px; }
 button { background: #a52463; border: 0; border-radius: 6px; padding: 8px 12px; color: white; font: inherit; font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 #status { margin: 10px 0 0; overflow-wrap: anywhere; }
@@ -18,7 +18,7 @@ progress { width: 100%; margin-top: 10px; accent-color: #c04480; }
 <h1>Ranked Maps</h1>
 <p>osu!standard · newest first · imports into lazer</p>
 <form id="options">
-  <label>Beatmapsets <input id="amount" type="number" min="1" max="6" value="3" required></label>
+  <label>Beatmapsets <input id="amount" type="number" min="1" step="1" value="3" required></label>
   <label><input id="skip" type="checkbox" checked> Skip TV Size and Cut Ver.</label>
   <button id="start">Download maps</button>
   <button type="button" id="stop" hidden>Stop</button>

@@ -3,15 +3,17 @@
 const OSU = "https://osu.ppy.sh";
 const HOST = "osu_ranked_maps";
 const FILTERS = "m=0&s=ranked&sort=ranked_desc";
-const MAX_AMOUNT = 6;
 const HOUR = 60 * 60 * 1000;
 const GAP = 12_000;
+const RESUME_ALARM = "resume-ranked-maps";
 const SIGN_IN = "Sign in on osu.ppy.sh in this Firefox profile and complete any website verification, then try again.";
 const PHRASE = /(?:^|[^\p{L}\p{N}])(?:tv[\s._–—-]*size|cut[\s._–—-]*ver(?:sion)?)(?=$|[^\p{L}\p{N}])/iu;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 let state = {running: false, done: 0, total: 0, text: "Ready."};
 let cancelled = false;
+let worker = null;
+let commands = Promise.resolve();
 let watchedDownload = null;
 
 function progress(text, changes = {}) {
@@ -23,20 +25,23 @@ function retryTime(value, fallback) {
   const now = Date.now();
   if (value && /^\d+$/.test(value.trim())) {
     const time = now + Number(value) * 1000;
-    if (Number.isFinite(time)) return Math.max(now + GAP, time);
+    if (time <= 8.64e15) return Math.max(now + GAP, time);
   }
   const time = value ? Date.parse(value) : NaN;
   return Number.isFinite(time) ? Math.max(now + GAP, time) : now + fallback;
 }
 
-async function cooldown(time, reason) {
-  await browser.storage.local.set({cooldown: time, cooldownReason: reason});
-  throw new Error(reason + " Try again after " + new Date(time).toLocaleTimeString() + ".");
+class Cooldown extends Error {
+  constructor(reason, until) {
+    super(reason);
+    this.until = until;
+  }
 }
 
-async function checkResponse(status, retry) {
-  if (status === 429) await cooldown(retryTime(retry, HOUR), "osu! limited downloads.");
-  if (status >= 500) await cooldown(retryTime(retry, 5 * 60 * 1000), "The osu! server is temporarily unavailable.");
+function checkResponse(status, retry) {
+  if (status === 429) throw new Cooldown("osu! rate limit.", retryTime(retry, HOUR));
+  if (status === 503 && retry) throw new Cooldown("osu! asked us to wait.", retryTime(retry, 5 * 60 * 1000));
+  if (status >= 500) throw new Error("The osu! server is temporarily unavailable. Try again later.");
   if (status === 401 || status === 403) throw new Error(SIGN_IN);
 }
 
@@ -48,7 +53,7 @@ async function website(path, accept) {
       : {Accept: accept},
     signal: AbortSignal.timeout(20_000)
   }).catch(() => { throw new Error("Could not reach osu! in Firefox. Check the website and try again."); });
-  await checkResponse(response.status, response.headers.get("Retry-After"));
+  checkResponse(response.status, response.headers.get("Retry-After"));
   if (!response.ok) throw new Error("The osu! website could not complete the request.");
   return response;
 }
@@ -91,21 +96,9 @@ browser.webRequest.onHeadersReceived.addListener(details => {
   }
 }, {urls: [OSU + "/beatmapsets/*/download"]}, ["responseHeaders"]);
 
-async function limit() {
-  const saved = await browser.storage.local.get(["requests", "cooldown", "cooldownReason"]);
-  if (saved.cooldown > Date.now()) {
-    throw new Error(saved.cooldownReason + " Try again after " + new Date(saved.cooldown).toLocaleTimeString() + ".");
-  }
-  const requests = (saved.requests || []).filter(time => time > Date.now() - HOUR);
-  if (requests.length >= MAX_AMOUNT) {
-    throw new Error("This add-on's download limit will reset at " + new Date(requests[0] + HOUR).toLocaleTimeString() + ".");
-  }
-  return requests;
-}
-
 async function reserveDownload() {
-  const requests = await limit();
-  const delay = Math.max(0, (requests.at(-1) || 0) + GAP - Date.now());
+  const {lastRequest = 0} = await browser.storage.local.get("lastRequest");
+  const delay = Math.max(0, lastRequest + GAP - Date.now());
   if (delay) {
     progress("Waiting before the next download…");
     for (let elapsed = 0; elapsed < delay && !cancelled; elapsed += 500) {
@@ -113,8 +106,8 @@ async function reserveDownload() {
     }
   }
   if (cancelled) return false;
-  await browser.storage.local.set({requests: [...requests, Date.now()]});
-  return true;
+  await browser.storage.local.set({lastRequest: Date.now()});
+  return !cancelled;
 }
 
 async function archive(set, referer) {
@@ -131,6 +124,7 @@ async function archive(set, referer) {
   progress("Downloading " + set.title + "…");
   watchedDownload = {url};
   let id;
+  let downloadError;
   try {
     id = existing?.id ?? await browser.downloads.download({
       url, filename: "osu-ranked-maps/" + set.id + ".osz", saveAs: false,
@@ -141,19 +135,24 @@ async function archive(set, referer) {
     while (!cancelled && Date.now() < deadline) {
       const [item] = await browser.downloads.search({id});
       if (item?.state === "complete" && item.exists) return item.filename;
-      if (!item || item.state === "interrupted") break;
+      if (!item || item.state === "interrupted") {
+        downloadError = item?.error;
+        break;
+      }
       await sleep(750);
     }
     await browser.downloads.cancel(id).catch(() => {});
-  } catch {
+  } catch (error) {
     // Firefox may reject before assigning a download ID (e.g. HTTP 429).
+    downloadError = error?.message;
   } finally {
     const {status, retry} = watchedDownload;
     watchedDownload = null;
-    await checkResponse(status, retry);
+    checkResponse(status, retry);
   }
   if (cancelled) return null;
-  await cooldown(Date.now() + 60_000, "Firefox could not download the archive. Check osu! sign-in and Firefox Downloads.");
+  if (downloadError === "SERVER_TOO_MANY_REQUESTS") checkResponse(429);
+  throw new Error("Firefox could not download the archive. Check osu! sign-in and Firefox Downloads.");
 }
 
 async function native(request) {
@@ -163,71 +162,127 @@ async function native(request) {
   return result;
 }
 
-async function run({amount, skip}) {
-  let done = 0;
-  let text;
-  try {
-    await browser.storage.local.set({options: {amount, skip}});
-    const {cooldown: blockedUntil, cooldownReason} = await browser.storage.local.get(["cooldown", "cooldownReason"]);
-    if (blockedUntil > Date.now())
-      throw new Error(cooldownReason + " Try again after " + new Date(blockedUntil).toLocaleTimeString() + ".");
-    const saved = await browser.storage.local.get("completed");
-    const completed = saved.completed || {};
-    const referer = await confirmSignIn();
-    let cursor = null;
-    const seen = new Set();
-    const cursors = new Set();
-    // A batch is small. Cap search depth to avoid crawling the catalog.
-    for (let i = 0; i < 3 && !cancelled && done < amount; i++) {
-      const page = await search(cursor);
-      const candidates = [];
-      for (const set of page.beatmapsets) {
-        if (eligible(set, skip) && !seen.has(set.id) && !completed[set.id]) candidates.push(set);
-        seen.add(set?.id);
-      }
-      if (!cancelled && candidates.length) {
-        progress("Checking your lazer library…");
-        const library = await native({action: "library", ids: candidates.map(set => set.id)});
-        const installed = new Set(library.ids);
-        for (const set of candidates) {
-          if (cancelled || done >= amount) break;
-          if (installed.has(set.id)) continue;
-          const path = await archive(set, referer);
-          if (!path || cancelled) break;
-          // The helper validates set ID and mode, then asks lazer to import.
-          await native({action: "import", id: set.id, path});
-          completed[set.id] = true;
-          await browser.storage.local.set({completed});
-          progress("Sent " + set.title + " to lazer for import.", {done: ++done});
-        }
-      }
-      cursor = page.cursor_string;
-      if (!cursor || cursors.has(cursor)) break;
-      cursors.add(cursor);
-      if (i < 2 && !cancelled && done < amount) await sleep(1250);
-    }
-    text = cancelled ? "Stopped. " : "";
-    text += done ? done + " of " + amount + " sent to lazer for import." :
-      (cancelled ? "No new maps sent." : "No new matching beatmapsets in the recent results.");
-  } catch (error) {
-    text = (done ? done + " sent. " : "") + (error.message || "The batch stopped.");
-  } finally {
-    progress(text, {running: false, done});
-  }
+function scheduleResume(job, time, reason) {
+  browser.alarms.create(RESUME_ALARM, {when: time});
+  const resume = new Date(time).toLocaleString(undefined, {dateStyle: "short", timeStyle: "short"});
+  progress(reason + " Paused until " + resume + ". The batch will resume automatically.",
+    {running: true, done: job.done, total: job.amount});
 }
 
+async function getNextPage(job, completed, knownInstalled) {
+  const page = await search(job.cursor);
+  const candidates = new Map();
+  for (const set of page.beatmapsets) {
+    if (eligible(set, job.skip) && !completed[set.id] && !knownInstalled.has(set.id))
+      candidates.set(set.id, {id: set.id, title: set.title});
+  }
+  job.pending = [...candidates.values()];
+  const next = page.cursor_string;
+  if (typeof next !== "string" || !next || job.visited.includes(next)) {
+    job.exhausted = true;
+  } else {
+    job.cursor = next;
+    job.visited.push(next);
+  }
+  await browser.storage.local.set({job});
+}
+
+async function run(job) {
+  let message;
+  try {
+    const {completed = {}} = await browser.storage.local.get("completed");
+    const knownInstalled = new Set();
+    const referer = await confirmSignIn();
+    while (!cancelled && job.done < job.amount) {
+      if (!job.pending.length) {
+        if (job.exhausted) break;
+        if (job.cursor) await sleep(1250);
+        if (cancelled) break;
+        await getNextPage(job, completed, knownInstalled);
+      }
+      if (cancelled || !job.pending.length) continue;
+      progress("Checking your lazer library…");
+      const library = await native({action: "library", ids: job.pending.map(set => set.id)});
+      for (const id of library.ids) knownInstalled.add(id);
+      job.pending = job.pending.filter(set => !knownInstalled.has(set.id) && !completed[set.id]);
+      while (!cancelled && job.pending.length && job.done < job.amount) {
+        const [set] = job.pending;
+        const path = await archive(set, referer);
+        if (!path || cancelled) break;
+        await native({action: "import", id: set.id, path});
+        completed[set.id] = true;
+        job.pending.shift();
+        job.done++;
+        await browser.storage.local.set({job, completed});
+        progress("Sent " + set.title + " to lazer for import.", {done: job.done});
+      }
+    }
+    message = job.done ? job.done + " of " + job.amount + " sent to lazer for import." :
+      "No new matching beatmapsets.";
+  } catch (error) {
+    if (error instanceof Cooldown) {
+      await browser.storage.local.set({job, cooldown: error.until, cooldownReason: error.message});
+      if (!cancelled) {
+        scheduleResume(job, error.until, error.message);
+        return;
+      }
+    }
+    message = (job.done ? job.done + " sent. " : "") + (error.message || "The batch stopped.");
+  }
+  await browser.storage.local.remove("job");
+  progress(cancelled ? "Stopped. " + job.done + " sent to lazer for import." : message,
+    {running: false, done: job.done, total: job.amount});
+}
+
+async function restore() {
+  if (worker) return;
+  const {job, cooldown, cooldownReason} = await browser.storage.local.get(["job", "cooldown", "cooldownReason"]);
+  if (!job) return;
+  if (cooldown > Date.now()) {
+    scheduleResume(job, cooldown, cooldownReason);
+    return;
+  }
+  cancelled = false;
+  progress("Checking recent ranked maps…", {running: true, done: job.done, total: job.amount});
+  worker = run(job).catch(() => {
+    progress("Could not save batch progress. Check Firefox extension storage.", {running: false});
+  }).finally(() => { worker = null; });
+}
+
+// The active worker runs independently. Serialize commands so alarms, startup
+// and multiple popups cannot claim the same checkpoint at the same time.
+function command(task) {
+  const next = commands.then(task);
+  commands = next.catch(() => {});
+  return next;
+}
+
+browser.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === RESUME_ALARM) return command(restore);
+});
+browser.runtime.onStartup.addListener(() => command(restore));
 browser.runtime.onMessage.addListener(request => {
-  if (request.action === "status") return Promise.resolve(state);
-  if (request.action === "stop") {
-    cancelled = true;
-    return Promise.resolve(state);
-  }
-  if (request.action === "start" && !state.running &&
-      Number.isInteger(request.amount) && request.amount >= 1 && request.amount <= MAX_AMOUNT &&
-      typeof request.skip === "boolean") {
-    cancelled = false;
-    progress("Checking recent ranked maps…", {running: true, done: 0, total: request.amount});
-    void run(request);
-  }
-  return Promise.resolve(state);
+  if (!["start", "status", "stop"].includes(request.action)) return undefined;
+  return command(async () => {
+    if (request.action === "stop") {
+      cancelled = true;
+      if (worker) await worker;
+      await browser.storage.local.remove("job");
+      await browser.alarms.clear(RESUME_ALARM);
+      progress("Stopped. " + state.done + " sent to lazer for import.", {running: false});
+      return state;
+    }
+    if (request.action === "start" && !worker &&
+        Number.isSafeInteger(request.amount) && request.amount >= 1 && typeof request.skip === "boolean") {
+      const {job} = await browser.storage.local.get("job");
+      if (!job) {
+        const options = {amount: request.amount, skip: request.skip};
+        await browser.storage.local.set({options, job: {
+          ...options, done: 0, cursor: null, pending: [], visited: [], exhausted: false
+        }});
+      }
+    }
+    await restore();
+    return state;
+  });
 });
