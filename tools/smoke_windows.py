@@ -44,9 +44,7 @@ async def check(directory):
             print("Native monitor did not open its IPC server", flush=True)
         raise
     finally:
-        # The smoke profile has no downloader. A real user may be downloading
-        # elsewhere under the shared limiter while this local build runs.
-        await stop_running(directory, worker_shared=directory / "smoke-shared")
+        await stop_running(directory)
     assert not (directory / "tray-control.json").exists()
     print("Installed launcher, native tray readiness and shutdown passed")
 

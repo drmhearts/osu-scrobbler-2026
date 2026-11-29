@@ -13,11 +13,7 @@ Dependencies retain their own licenses.
 | Local databases | Submission music fields, timestamps/status and duplicate safeguards; settings, manual corrections and a lookup cache. History is retained for queue recovery and export. Full lookup details are excluded from submission records. |
 | Lookup cache | At most 256 entries; successful matches expire after seven days, ambiguous/missing matches after one. Expired entries are removed when the app opens or accesses the cache. Corrections remain until cleared. |
 | Last.fm credentials | API key/secret and session key in the OS vault. No password, osu! credentials or plaintext credential file. |
-| Optional osu! public API | Your OAuth application's Client ID and Secret in a separate OS vault entry. A short-lived public-scope access token stays in memory for validation/preview. No osu! password or website cookie is copied into the app. |
 | Updates | Public version/digest and current/previous program environments in the local data directory. No user identity, music history or credentials sent with release checks. |
-| Beatmap downloads (opt-in) | Filters, library metadata paths/IDs, queue, receipts and last successful set in a separate SQLite checkpoint. Shared account ID/request timestamps retain seven days of recent requests and ongoing cooldowns. Completed set IDs remain until explicitly removed with app data. No browser tokens in these databases. |
-| Downloader sign-in | Firefox add-on uses your regular session through the browser's download API; cookies are never exported to Python. Chrome/Edge use a separate Windows-protected browser profile. Passwords and tokens are not logged. |
-| Firefox pairing | Random code in the OS vault and the add-on's Firefox storage. A loopback server accepts authenticated requests only while a maps job runs; it receives public map metadata, osu! account ID and paths of add-on downloads, never website cookies. |
 
 **Online requests:** MusicBrainz, Discogs and Last.fm metadata receive song title/artist searches,
 optional release hints and music identifiers over HTTPS. Optional Discogs tokens
@@ -31,8 +27,6 @@ Last.fm scrobbling separately receives authorized song metadata, playback time
 and authentication. These services can see your IP address and apply their own
 privacy policies. Selected songs are searched before gameplay; live `--dry-run`
 still uses metadata sources, while fixture demos make no external requests.
-The optional osu! API connection requests a public-scope token from osu! and
-can preview ranked map metadata. It cannot authorize archive downloads.
 
 Automatic startup updates contact GitHub for public release metadata/downloads.
 Bundled Windows updates include dependencies; legacy/source installs may also
@@ -46,17 +40,7 @@ There is no external game-reader process, installation, network feed or offset d
 **Your controls:** Background startup requires choosing **y** in first-run setup,
 pressing **b** in START. **b** toggles startup; **x** stops the monitor;
 **Exit** stops it immediately. No administrator rights, Windows service, global
-keyboard hook or game executable changes are used. The optional downloader scans
-only configured/detected library roots and pending archives, read-only; it never
-opens or modifies lazer's Realm database. There is no disk-wide recursive search.
-
-The optional maps feature sends filters/beatmapset IDs to osu!web and follows the
-server's normal full-media download redirect. osu! sees the signed-in account/IP
-and applies its own limits. Hiding the terminal keeps the worker running; maps
-pause/cancel, tray Exit and app stop pause it safely. Checkpoints, the browser
-profile/add-on pairing and request/cooldown history are independent of Last.fm authorization and
-are deliberately retained by privacy --clear-cache. Sign out in your regular
-Firefox or dedicated Chrome/Edge profile when needed. See [downloads](downloads.md).
+keyboard hook or game executable changes are used.
 
 Run `privacy` to see the local data directory. After stopping the tray/watcher,
 run `privacy --clear-cache` to remove lookup cache and old activity logs while

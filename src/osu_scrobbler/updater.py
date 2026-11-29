@@ -397,9 +397,7 @@ class Updater:
         raise UpdateError("No previous installation is available.")
 
 
-async def stop_running(directory, *, worker_shared=None):
-    from .downloads.service import pause_active, worker_active
-    pause_active(directory)
+async def stop_running(directory):
     from .ipc import send_command
     for control in ("tray-control.json", "control.json"):
         try:
@@ -410,11 +408,8 @@ async def stop_running(directory, *, worker_shared=None):
     while time.monotonic() < deadline:
         try:
             with WatchLock(directory, "tray.lock"), WatchLock(directory):
-                if not worker_active(worker_shared):
-                    return
+                return
         except RuntimeError:
-            await asyncio.sleep(0.25)
-        else:
             await asyncio.sleep(0.25)
     raise UpdateError("The app is still stopping. Try START.cmd again.")
 

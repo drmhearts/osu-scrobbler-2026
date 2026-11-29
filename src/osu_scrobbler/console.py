@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import os
 from pathlib import Path
-import re
 import sys
 
 from .config import WatchLock
@@ -61,10 +60,6 @@ async def view_command(directory, key):
         from .help import help_text
         topic = await asyncio.to_thread(input, "Help topic (Enter lists all): ")
         return {"message": help_text(topic)}
-    if key == "m":
-        from .downloads.commands import menu
-        await menu(directory, embedded=True)
-        return None
     if key == "t":
         return await threshold_prompt(directory)
     if key == "b":
@@ -84,13 +79,6 @@ async def view_command(directory, key):
             return await authorize(directory)
         except (httpx.HTTPError, OSError, RuntimeError, ValueError):
             return {"error": "Last.fm connection failed. Try again."}
-    if key == "o":
-        from .setup import connect_osu_api
-        try:
-            await connect_osu_api()
-            return {"message": "osu! public API connected. Archives still need website sign-in."}
-        except (OSError, RuntimeError, ValueError):
-            return {"error": "osu! API connection failed. Try again with o."}
     if key == "d":
         from .cli import execute, parser
         return await execute(parser().parse_args(["--data-dir", str(directory), "discogs", "auth"]))
@@ -172,52 +160,15 @@ async def show_console(directory: Path, *, output=print):
             with contextlib.suppress(FileNotFoundError):
                 (directory / marker).unlink()
         interactive = sys.stdin is not None and sys.stdin.isatty()
-        last_download_notice = None
-        live_progress = interactive and emit is print and sys.stdout is not None and sys.stdout.isatty()
-        progress_width = 0
-        progress_tick = 0
-
-        def clear_progress():
-            nonlocal progress_width
-            if live_progress and progress_width:
-                sys.stdout.write("\r" + " " * progress_width + "\r")
-                sys.stdout.flush()
-                progress_width = 0
-
-        def draw_progress(notice):
-            nonlocal progress_width
-            if not live_progress:
-                output(notice)
-                return
-            width = len(re.sub(r"\x1b\[[0-9;]*m", "", notice))
-            sys.stdout.write("\r" + notice + " " * max(0, progress_width - width) + "\r")
-            sys.stdout.flush()
-            progress_width = width
         if interactive and os.name != "nt":
             import termios
             import tty
             previous = termios.tcgetattr(sys.stdin.fileno())
             tty.setcbreak(sys.stdin.fileno())
         while True:
-            from .downloads.commands import progress_notice
-            try:
-                notice = progress_notice(directory, tick=progress_tick if live_progress else None)
-                if notice and notice != last_download_notice:
-                    draw_progress(notice)
-                    last_download_notice = notice
-                elif notice is None and last_download_notice:
-                    clear_progress()
-                    last_download_notice = None
-            except (OSError, RuntimeError, ValueError):
-                pass
-            progress_tick += 1
             events = await feed.read()
-            if events:
-                clear_progress()
             for line in events:
                 output(line)
-            if events and live_progress and last_download_notice:
-                draw_progress(last_download_notice)
             exit_path = directory / "console.exit"
             if exit_path.exists():
                 exit_path.unlink()
@@ -238,16 +189,14 @@ async def show_console(directory: Path, *, output=print):
                         key = sys.stdin.read(1).lower()
             if key == "q":
                 return
-            if key in "fivesatbu?xrdmho" and key:
+            if key in "fivesatbu?xrdh" and key:
                 try:
-                    clear_progress()
-                    last_download_notice = None
-                    if key in {"t", "r", "d", "m", "h", "o"} and previous is not None:
+                    if key in {"t", "r", "d", "h"} and previous is not None:
                         termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, previous)
                     try:
                         response = await view_command(directory, key)
                     finally:
-                        if key in {"t", "r", "d", "m", "h", "o"} and previous is not None:
+                        if key in {"t", "r", "d", "h"} and previous is not None:
                             tty.setcbreak(sys.stdin.fileno())
                     if response is not None:
                         output(render(response, full=key == "v"))
@@ -255,8 +204,6 @@ async def show_console(directory: Path, *, output=print):
                     output(await background_status(directory))
             await asyncio.sleep(0.25)
     finally:
-        if 'clear_progress' in locals():
-            clear_progress()
         if previous is not None:
             import termios
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, previous)

@@ -32,7 +32,7 @@ ZIP manually. Current updaters select the new names.
 To uninstall, run UNINSTALL.cmd from the extracted Windows ZIP. It stops the
 app, removes its startup entry and cached runtimes, then tells you which
 extracted program folder to delete. It preserves settings, credentials,
-download history and osu! libraries.
+history and osu! libraries. Data left by older downloader versions is not touched.
 
 The import package, data directory, credential service and startup entry identity
 remain stable. These internal compatibility names are intentional. The old reader

@@ -47,4 +47,4 @@ async def uninstall(directory: Path) -> dict:
     remove_owned_launcher(directory)
     (directory / "install-root.json").unlink(missing_ok=True)
     (directory / "launcher-state.json").unlink(missing_ok=True)
-    return {"message": "Startup and installed runtime removed. Saved settings, history, credentials and downloaded maps remain."}
+    return {"message": "Startup and installed runtime removed. Saved settings, history, credentials and osu! libraries remain."}

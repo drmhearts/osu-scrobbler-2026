@@ -7,9 +7,9 @@ from .terminal import color
 def commands(*, background=False):
     return '\n'.join([
         'i info  v details  s status  f force  t timer',
-        'e export  a auto-export  r Last.fm  o osu! API  d Discogs',
+        'e export  a auto-export  r Last.fm  d Discogs',
         'b startup  u update',
-        'm maps  h help  ' + ('q hide' if background else 'q quit') + '  x stop',
+        'h help  ' + ('q hide' if background else 'q quit') + '  x stop',
     ])
 
 

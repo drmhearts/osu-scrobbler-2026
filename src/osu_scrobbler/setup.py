@@ -1,15 +1,12 @@
 """Interactive first-run setup followed by the detachable welcome terminal."""
 
 import asyncio
-import getpass
 import json
 from pathlib import Path
 import subprocess
-import webbrowser
 
 from .console import show_console
 from .lastfm import CredentialStore
-from .osu_api import OsuApiStore, public_token
 from .terminal import color, enable_colors
 from .tray import install_startup, launch_tray, require_windows, startup_installed, wait_for_tray, tray_health
 from .updater import startup, stop_running
@@ -34,37 +31,10 @@ async def choice(prompt):
         print("Type c to connect or s to skip.")
 
 
-async def connect_osu_api():
-    print("Create an osu! OAuth application at https://osu.ppy.sh/home/account/edit")
-    print("Use its Client ID and Client Secret. This public API connection reads map metadata;")
-    print("osu! does not allow third-party API credentials to download archives.")
-    if not webbrowser.open("https://osu.ppy.sh/home/account/edit"):
-        print("Open the address above in your usual browser to create the application.")
-    while True:
-        value = (await asyncio.to_thread(input, "osu! Client ID: ")).strip()
-        if value.isdecimal() and int(value) > 0:
-            client_id = int(value)
-            break
-        print("Enter the positive Client ID shown in your osu! OAuth application.")
-    secret = await asyncio.to_thread(getpass.getpass, "osu! Client Secret (hidden): ")
-    await public_token(client_id, secret)
-    OsuApiStore().save(client_id, secret)
-    print(color("osu! public API connected. Client credentials saved in the OS vault.", "92"))
-
-
 async def setup_services(directory):
     enable_colors()
     print("\n" + color("osu! life hacks  ·  first-time setup", "95"))
-    print("Connect either service now, or skip and connect later.")
-    print("The osu! public API helps with map information; Last.fm sends scrobbles.")
-    print("Full beatmap downloads still require an osu! website session.\n")
-    connected_osu = OsuApiStore().load() is not None
-    print("osu! API: " + ("connected" if connected_osu else "not connected"))
-    answer = await choice("Connect osu! API? [c] connect  [s] skip (default: skip): ")
-    if answer == "connect":
-        await connect_osu_api()
-    else:
-        print("osu! API skipped. Use setup later to connect it.")
+    print("Connect Last.fm to scrobble, or skip and connect later.\n")
     credentials = CredentialStore().load()
     connected_lastfm = bool(credentials and credentials.session_key)
     print("\nLast.fm: " + ("connected" if connected_lastfm else "not connected"))
@@ -97,13 +67,13 @@ async def first_run(directory: Path, *, enable_startup=False, check_updates=True
                 print("Type yes or no. Press Enter for no.")
     if enable_startup or registered:
         install_startup(directory)
-    # Choices may deliberately skip either service; remember the completed wizard.
+    # Last.fm may be skipped; remember the completed wizard.
     marker = directory / "setup-state.json"
     temporary = marker.with_suffix(".tmp")
     temporary.write_text(json.dumps({"complete": True}) + "\n", "utf-8")
     temporary.replace(marker)
     # Check/install before launching the hidden process, keeping progress and
-    # errors visible and keeping long downloads outside the readiness timeout.
+    # errors visible during setup.
     if check_updates and await startup(directory, command="setup", enable_startup=enable_startup, output=print):
         return
     try:

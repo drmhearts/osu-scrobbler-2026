@@ -18,7 +18,7 @@ def no_live_update_check(monkeypatch):
 
 
 @pytest.mark.parametrize("startup_choice", ["y", ""])
-async def test_first_click_offers_both_services_and_keeps_console_visible(tmp_path, monkeypatch, capsys, startup_choice):
+async def test_first_click_offers_lastfm_and_keeps_console_visible(tmp_path, monkeypatch, capsys, startup_choice):
     import osu_scrobbler.setup as setup
     import osu_scrobbler.cli as cli
     events = []
@@ -27,12 +27,11 @@ async def test_first_click_offers_both_services_and_keeps_console_visible(tmp_pa
     credentials = Credentials("private-api-key", "private-api-secret", "private-session")
     monkeypatch.setattr(setup, "require_windows", lambda: None)
     monkeypatch.setattr(setup, "CredentialStore", lambda: SimpleNamespace(load=lambda: stored[0]))
-    monkeypatch.setattr(setup, "OsuApiStore", lambda: SimpleNamespace(load=lambda: None))
     monkeypatch.setattr(setup, "startup_installed", lambda _: registered[0])
     async def authorize(directory):
         events.append("authorize")
         stored[0] = credentials
-    answers = iter(["s", "c", startup_choice])
+    answers = iter(["c", startup_choice])
     def ask(prompt):
         events.append("ask")
         return next(answers)
@@ -56,7 +55,7 @@ async def test_first_click_offers_both_services_and_keeps_console_visible(tmp_pa
     monkeypatch.setattr(setup.subprocess, "run", clear)
     monkeypatch.setattr(setup, "show_console", show)
     await first_run(tmp_path)
-    assert events == ["ask", "ask", "authorize", "ask"] + (["register"] if startup_choice else []) + ["launch", "ready", "clear", "welcome"]
+    assert events == ["ask", "authorize", "ask"] + (["register"] if startup_choice else []) + ["launch", "ready", "clear", "welcome"]
     events.clear()
     await first_run(tmp_path)
     assert "authorize" not in events and "ask" not in events
@@ -74,8 +73,7 @@ async def test_failed_authorization_preserves_errors_and_does_not_launch_or_mark
     import osu_scrobbler.cli as cli
     monkeypatch.setattr(setup, "require_windows", lambda: None)
     monkeypatch.setattr(setup, "CredentialStore", lambda: SimpleNamespace(load=lambda: None))
-    monkeypatch.setattr(setup, "OsuApiStore", lambda: SimpleNamespace(load=lambda: None))
-    answers = iter(["s", "c"])
+    answers = iter(["c"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     async def failed(directory):
         raise RuntimeError("Authorization unavailable")
@@ -90,15 +88,14 @@ async def test_failed_authorization_preserves_errors_and_does_not_launch_or_mark
     assert not (tmp_path / "setup-state.json").exists()
 
 
-async def test_skipping_both_connections_finishes_first_run_and_returning_launch_needs_no_sign_in(tmp_path, monkeypatch):
+async def test_skipping_lastfm_finishes_first_run_and_returning_launch_needs_no_sign_in(tmp_path, monkeypatch):
     import osu_scrobbler.setup as setup
     import osu_scrobbler.cli as cli
     events = []
     monkeypatch.setattr(setup, "require_windows", lambda: None)
-    monkeypatch.setattr(setup, "OsuApiStore", lambda: SimpleNamespace(load=lambda: None))
     monkeypatch.setattr(setup, "CredentialStore", lambda: SimpleNamespace(load=lambda: None))
     monkeypatch.setattr(setup, "startup_installed", lambda _: False)
-    answers = iter(["", "", ""])
+    answers = iter(["", ""])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     monkeypatch.setattr(cli, "authorize", lambda _: pytest.fail("Last.fm was skipped"))
     async def ready(*_):

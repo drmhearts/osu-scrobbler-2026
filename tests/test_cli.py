@@ -10,9 +10,19 @@ from osu_scrobbler.cli import execute, parser
 from osu_scrobbler.config import Config, WatchLock
 from osu_scrobbler.models import Submission, Track
 from osu_scrobbler.storage import Storage
+from osu_scrobbler.welcome import commands
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_downloader_controls_are_absent_from_scrobbler_interface():
+    available = parser()._subparsers._group_actions[0].choices
+    assert "maps" not in available and "osu-api" not in available
+    assert "maps" not in commands(background=True).lower()
+    assert "download" not in commands(background=True).lower()
+    from osu_scrobbler.help import help_text
+    assert "maps" not in help_text().lower()
 
 
 def fixture_profile(directory):

@@ -20,6 +20,10 @@ def verify(directory, tag):
     for digest, name in rows:
         if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError("Release asset checksum mismatch")
+    with ZipFile(directory / f"osu_life_hacks-{number}-py3-none-any.whl") as wheel:
+        if any(name.startswith("osu_scrobbler/downloads/") or name == "osu_scrobbler/osu_api.py"
+               for name in wheel.namelist()):
+            raise RuntimeError("Wheel still contains the removed downloader")
     with ZipFile(directory / "osu-life-hacks-windows.zip") as archive:
         manifest = json.loads(archive.read("osu-life-hacks/app/runtime/portable.json"))
         if manifest["name"] != "osu-life-hacks" or manifest["version"] != number:
@@ -27,9 +31,9 @@ def verify(directory, tag):
         for name in ("README.txt", "UNINSTALL.cmd", "START.cmd"):
             if not archive.getinfo("osu-life-hacks/" + name).file_size:
                 raise RuntimeError("Windows download is missing " + name)
-        extension = json.loads(archive.read("osu-life-hacks/firefox-extension/manifest.json"))
-        if extension["version"] != number or "downloads" not in extension["permissions"]:
-            raise RuntimeError("Windows download has no matching Firefox extension")
+        forbidden = ("osu-life-hacks/firefox-extension/", "osu-life-hacks/app/runtime/Lib/site-packages/osu_scrobbler/downloads/", "osu-life-hacks/app/runtime/Lib/site-packages/playwright/")
+        if any(name.startswith(forbidden) for name in archive.namelist()):
+            raise RuntimeError("Windows download still contains the removed downloader")
     print(f"Verified all assets for {tag}")
 
 
