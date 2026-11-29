@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>osu! Ranked Maps</title>
+<style>
+:root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+body { width: 265px; padding: 14px; margin: 0; }
+h1 { margin: 0; font-size: 18px; }
+p { margin: 6px 0 13px; }
+label { display: block; margin: 10px 0; }
+input[type=number] { width: 55px; margin-left: 8px; }
+button { background: #a52463; border: 0; border-radius: 6px; padding: 8px 12px; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+#status { margin: 10px 0 0; overflow-wrap: anywhere; }
+progress { width: 100%; margin-top: 10px; accent-color: #c04480; }
+[hidden] { display: none !important; }
+</style>
+<h1>Ranked Maps</h1>
+<p>osu!standard · newest first · imports into lazer</p>
+<form id="options">
+  <label>Beatmapsets <input id="amount" type="number" min="1" max="6" value="3" required></label>
+  <label><input id="skip" type="checkbox" checked> Skip TV Size and Cut Ver.</label>
+  <button id="start">Download maps</button>
+  <button type="button" id="stop" hidden>Stop</button>
+</form>
+<progress id="progress" hidden aria-label="Batch progress"></progress>
+<p id="status" role="status" aria-live="polite"></p>
+<a href="https://osu.ppy.sh/beatmapsets" target="_blank" rel="noreferrer">Open osu! website</a>
+<script src="popup.js"></script>
+</html>

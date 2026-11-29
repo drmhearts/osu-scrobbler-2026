@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "osu! Ranked Maps for lazer",
+  "version": "1.0.0",
+  "description": "Download the newest ranked osu!standard beatmapsets and send them to osu!lazer on Windows.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ranked-maps@osu-life-hacks",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {"required": ["none"]}
+    }
+  },
+  "permissions": ["downloads", "storage", "nativeMessaging", "webRequest"],
+  "host_permissions": ["https://osu.ppy.sh/*"],
+  "action": {"default_popup": "popup.html", "default_title": "osu! Ranked Maps"},
+  "background": {"scripts": ["background.js"]}
+}
