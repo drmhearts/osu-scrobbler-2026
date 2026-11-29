@@ -8,6 +8,14 @@ import subprocess
 import pytest
 
 
+def test_release_workflow_prepares_assets_without_bot_publication():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text("utf-8")
+    assert "name: Prepare release" in workflow
+    assert "contents: write" not in workflow
+    assert "gh release create" not in workflow
+    assert "git tag " not in workflow
+
+
 @pytest.mark.parametrize("scenario,success,push_count", [
     ("ok", True, 2), ("dirty", False, 0), ("published", False, 0), ("tests_fail", False, 0),
 ])

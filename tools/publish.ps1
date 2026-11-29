@@ -2,7 +2,7 @@
 param([string]$Python = "python")
 
 # Explicitly invoked by the maintainer. Never force-push, overwrite tags, or
-# publish artifacts that have not passed the repository's release workflow.
+# prepare artifacts that have not passed the repository's release workflow.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -39,8 +39,9 @@ try {
     Invoke-Checked -Program "git" -Arguments @("push", "origin", "HEAD:main")
     Invoke-Checked -Program "git" -Arguments @("push", "origin", "HEAD:refs/heads/release/$tag")
     Write-Host "Pushed $testedCommit for $tag."
-    Write-Host "Open GitHub Actions > Publish release. CI tests/builds/verifies the Windows packages, then creates the tag and release."
-    Write-Host "A failed workflow publishes nothing. Fix the cause before retrying; do not create a tag manually."
+    Write-Host "Open GitHub Actions > Prepare release. CI tests, builds and verifies the Windows packages."
+    Write-Host "After it passes, sign in to GitHub as the maintainer and create the tag/release yourself with the verified assets."
+    Write-Host "A failed workflow publishes nothing. Fix the cause before creating a release."
 } finally {
     Pop-Location
 }

@@ -29,7 +29,7 @@ jobs:
         with:
           name: windows-release
           path: dist/*
-          retention-days: 7
+          retention-days: 30
 
   pytest:
     strategy:
